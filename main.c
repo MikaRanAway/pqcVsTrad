@@ -6,12 +6,16 @@
 #include <oqs/kem_hqc.h>
 #include <time.h>
 #include <sys/resource.h>
+#include <openssl/evp.h>
+#include <openssl/ec.h>
+#include <openssl/rand.h>
 
 // Algorithm names for liboqs
 #define mlKem768 OQS_KEM_alg_ml_kem_768
 #define hqc192 OQS_KEM_alg_hqc_192
 #define mceliece460896f OQS_KEM_alg_classic_mceliece_460896f
 #define bikel3 OQS_KEM_alg_bike_l3
+
 
 typedef struct {
 	struct timespec start;
@@ -27,10 +31,187 @@ double timer_end(stopwatch *watch){
 	return (watch->end.tv_sec - watch->start.tv_sec) + ((watch->end.tv_nsec - watch->start.tv_nsec)/1e9);
 }
 
-double getMemUsage () {
-	struct rusage usage;
-	getrusage(RUSAGE_SELF, &usage);
-	return usage.ru_maxrss;
+void runRSA(){
+    //KEYGEN----------------------------
+    printf("Algorithm : RSA7680\n");
+    //Declares key container for RSA
+    EVP_PKEY *pkey = NULL;
+
+    //Creates context for the key container, telling it we want a RSA key
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+
+    //Makes a new stopwatch
+    stopwatch s;
+
+    //Starts stopwatch before keygen
+    timer_start(&s);
+
+    //Will run for a while
+    for(int i = 0; i < 1000; i++){
+        //Essentially initializes key generation mode
+        EVP_PKEY_keygen_init(ctx);
+        //Set bit size to 7680 to choose rsa7680
+        EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, 7680);
+        //Actually the keygen
+        EVP_PKEY_keygen(ctx, &pkey);
+        
+        //Frees every key generated if its not the last iteration
+        if(i < 999){
+            EVP_PKEY_free(pkey);
+            pkey = NULL;
+        }
+    }
+
+    printf("Public key size  : %d bytes\n", i2d_PublicKey(pkey, NULL));
+    printf("Secret key size  : %d bytes\n", i2d_PrivateKey(pkey, NULL));
+    //Since RSA cipher text is always the rsa bit strenght / 8 bytes, thats what we do here too
+    printf("Ciphertext size  : %d bytes\n\n", EVP_PKEY_get_bits(pkey) / 8);
+
+    printf("Key Gen Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
+
+    //Our example plain text will be 32 bytes
+    //Cipher should be 960 bytes since 7680 / 8 is 960
+    unsigned char plainText[32], cipherText[960];
+    size_t cipherTextLength = sizeof(cipherText);
+
+    //Fill plain text with random bytes to be encrypted
+    RAND_bytes(plainText, sizeof(plainText));
+
+    //ENCRYPTION-----------------
+    //New context for key
+    EVP_PKEY_CTX *encCtx = EVP_PKEY_CTX_new(pkey, NULL);
+    //Initialize it
+    EVP_PKEY_encrypt_init(encCtx);
+    //Use OAEP
+    EVP_PKEY_CTX_set_rsa_padding(encCtx, RSA_PKCS1_OAEP_PADDING);
+
+    //Start timer before encapsulation method
+    timer_start(&s)
+
+    for(int i = 0; i < 1000; i++){
+        ct_len = sizeof(cipherText);
+        EVP_PKEY_encrypt(encCtx, cipherText, &cipherTextLength, plainText, sizeof(plainText));
+    }
+
+    printf("Key Encryption Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
+
+    // DECRYPT --------------------------------
+    unsigned char decrypt[32];
+
+    size_t decryptedLength = sizeof(decrypt);
+
+    //Set context for decryption now
+    EVP_PKEY_CTX *decryptCtx = EVP_PKEY_CTX_new(pkey, NULL);
+    //Initialize it
+    EVP_PKEY_decrypt_init(decryptCtx);
+    //Use same padding
+    EVP_PKEY_CTX_set_rsa_padding(decryptCtx, RSA_PKCS1_OAEP_PADDING);
+
+    //Start timer before decrypt
+    timer_start(&s);
+
+    for(int i = 0; i < 1000; i++){
+        decryptedLength = sizeof(decrypt);
+        //Decrypt!
+        EVP_PKEY_decrypt(decryptCtx, decrypt, &decryptedLength, cipherText, cipherTextLength);
+    }
+
+    printf("Key Decryption Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
+
+    printf("===========================================================\n\n");
+
+    //Free all memories
+    EVP_PKEY_CTX_free(encCtx);
+    EVP_PKEY_CTX_free(decryptCtx);
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(pkey);
+}
+
+void runECDH(){
+    printf("Algorithm : ECDHP483\n");
+
+    stopwatch s;
+    //Initialize two keys
+    EVP_PKEY *pkeyA = NULL, *pkeyB = NULL;
+
+    //EC key gen consists of first generating a the curve, then the keys from the curve
+
+    //Generating the curve context for param generation
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
+    EVP_PKEY_paramgen_init(pctx);
+
+    //p384 is NID_secp384r1
+    EVP_PKEY_CTX_set_ec_paramgen_curve_nid(pctx, NID_secp384r1);
+
+    //Generate params object for the curve
+    EVP_PKEY *params = NULL;
+    EVP_PKEY_paramgen(pctx, &params);
+
+    //Free Context for params
+    EVP_PKEY_CTX_free(pctx);
+
+    printf("Public key size  : %d bytes\n", i2d_PublicKey(pkeyA, NULL));
+    printf("Secret key size  : %d bytes\n", i2d_PrivateKey(pkeyA, NULL));
+    //No Cipher text since they are both computing the key themselves
+
+    //KEYGEN-------------------
+
+    //Create context from params object. This makes sure all keys generated are from the p-384 curve
+    EVP_PKEY_CTX *keygenCTX = EVP_PKEY_CTX_new(params, NULL);
+
+    //Start timer before keygen
+    timer_start(&s);
+
+    for (int i = 0; i < 1000; i++){
+        //Initialize context state every iteration
+        EVP_PKEY_keygen_init(keygenCTX);
+        
+        //We are only testing keygen on one of the pcs. Ideally this would be be both computers generating this
+        EVP_PKEY_keygen(kctx, &pkeyA);
+
+        //If its not the last key, we free the mem
+        if(i < 999){
+            EVP_PKEY_free(pkeyA);
+            pkeyA = NULL;
+        }
+    }
+
+    printf("Key Gen Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
+
+    //Then we need to generate a key for Bob too since alice is keyA
+    EVP_PKEY_keygen_init(keygenCTX);
+    EVP_PKEY_keygen(keygenCTX, &pkeyB);
+
+    //KEY DERIVATION---------------------------------------------
+    //Secret is always 48 bytes in ecdhp384
+    unsigned char secret[48];
+    size_t secretLength = sizeof(secret);
+
+    //Create the derive context
+    EVP_PKEY_CTX *deriveCTX = EVP_PKEY_CTX_new(pkeyA, NULL);
+    EVP_PKEY_derive_init(deriveCTX);
+
+    //Set Bobs key as the peer to keyA so that it will use pkeyB to derive the shared secret
+    EVP_PKEY_derive_set_peer(deriveCTX, pkeyB);
+
+    timer_start(&s);
+
+    for (int i = 0; i < 1000; i++){
+        //Reset length since it gets overwritten
+        secretLength = sizeof(secret);
+        EVP_PKEY_derive(deriveCTX, secret, &secretLength);
+    }
+
+    printf("Key Decryption Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
+
+    EVP_PKEY_CTX_free(kctx);
+    EVP_PKEY_CTX_free(dctx);
+    EVP_PKEY_free(pkey_a);
+    EVP_PKEY_free(pkey_b);
+    // Free the params object that held the P-384 curve definition
+    EVP_PKEY_free(params);
+    
+    printf("===========================================================\n\n");
 }
 
 void run_kem(const char *alg_name) {
@@ -60,19 +241,11 @@ void run_kem(const char *alg_name) {
     OQS_STATUS rc;
     stopwatch s;
 
-    //Record Mem Use before
-    
-    double beforeMem = getMemUsage();
-    printf("Maximum RSS before OPS = %.2f\n", beforeMem);
-
     //Start stopwatch before keypair
     timer_start(&s);
     for(int i = 0; i < 1000; i++){
     rc = OQS_KEM_keypair(kem, public_key, secret_key);
     }
-
-    //Print Mem use right after keypair
-    printf("Max RSS after - before (Keygen) = %.2f Bytes", (getMemUsage() - beforeMem)); 
 
     //Prints keygen time divided by 1000 since command was run 1000 times
     printf("Key Gen Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
