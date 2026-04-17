@@ -9,6 +9,9 @@
 #include <openssl/evp.h>
 #include <openssl/ec.h>
 #include <openssl/rand.h>
+#include <openssl/rsa.h>
+#include <openssl/err.h>
+
 
 // Algorithm names for liboqs
 #define mlKem768 OQS_KEM_alg_ml_kem_768
@@ -47,7 +50,7 @@ void runRSA(){
     timer_start(&s);
 
     //Will run for a while
-    for(int i = 0; i < 1000; i++){
+    for(int i = 0; i < 10; i++){
         //Essentially initializes key generation mode
         EVP_PKEY_keygen_init(ctx);
         //Set bit size to 7680 to choose rsa7680
@@ -56,7 +59,7 @@ void runRSA(){
         EVP_PKEY_keygen(ctx, &pkey);
         
         //Frees every key generated if its not the last iteration
-        if(i < 999){
+        if(i < 9){
             EVP_PKEY_free(pkey);
             pkey = NULL;
         }
@@ -67,7 +70,7 @@ void runRSA(){
     //Since RSA cipher text is always the rsa bit strenght / 8 bytes, thats what we do here too
     printf("Ciphertext size  : %d bytes\n\n", EVP_PKEY_get_bits(pkey) / 8);
 
-    printf("Key Gen Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
+    printf("Key Gen Avg Time(s): %.6f\n\n", timer_end(&s) / 10);
 
     //Our example plain text will be 32 bytes
     //Cipher should be 960 bytes since 7680 / 8 is 960
@@ -86,17 +89,17 @@ void runRSA(){
     EVP_PKEY_CTX_set_rsa_padding(encCtx, RSA_PKCS1_OAEP_PADDING);
 
     //Start timer before encapsulation method
-    timer_start(&s)
+    timer_start(&s);
 
     for(int i = 0; i < 1000; i++){
-        ct_len = sizeof(cipherText);
+	cipherTextLength = sizeof(cipherText);
         EVP_PKEY_encrypt(encCtx, cipherText, &cipherTextLength, plainText, sizeof(plainText));
     }
 
     printf("Key Encryption Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
 
     // DECRYPT --------------------------------
-    unsigned char decrypt[32];
+    unsigned char decrypt[960];
 
     size_t decryptedLength = sizeof(decrypt);
 
@@ -149,13 +152,6 @@ void runECDH(){
 
     //Free Context for params
     EVP_PKEY_CTX_free(pctx);
-
-    printf("Public key size  : %d bytes\n", i2d_PublicKey(pkeyA, NULL));
-    printf("Secret key size  : %d bytes\n", i2d_PrivateKey(pkeyA, NULL));
-    //No Cipher text since they are both computing the key themselves
-
-    //KEYGEN-------------------
-
     //Create context from params object. This makes sure all keys generated are from the p-384 curve
     EVP_PKEY_CTX *keygenCTX = EVP_PKEY_CTX_new(params, NULL);
 
@@ -167,15 +163,18 @@ void runECDH(){
         EVP_PKEY_keygen_init(keygenCTX);
         
         //We are only testing keygen on one of the pcs. Ideally this would be be both computers generating this
-        EVP_PKEY_keygen(kctx, &pkeyA);
+        EVP_PKEY_keygen(keygenCTX, &pkeyA);
 
         //If its not the last key, we free the mem
-        if(i < 999){
+        if(i < 999)
+	{
             EVP_PKEY_free(pkeyA);
             pkeyA = NULL;
         }
     }
 
+    printf("Public key size  : %d bytes\n", i2d_PublicKey(pkeyA, NULL));
+    printf("Secret key size  : %d bytes\n\n", i2d_PrivateKey(pkeyA, NULL));
     printf("Key Gen Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
 
     //Then we need to generate a key for Bob too since alice is keyA
@@ -204,10 +203,9 @@ void runECDH(){
 
     printf("Key Decryption Avg Time(s): %.6f\n\n", timer_end(&s) / 1000);
 
-    EVP_PKEY_CTX_free(kctx);
-    EVP_PKEY_CTX_free(dctx);
-    EVP_PKEY_free(pkey_a);
-    EVP_PKEY_free(pkey_b);
+    EVP_PKEY_CTX_free(keygenCTX);
+    EVP_PKEY_free(pkeyB);
+    EVP_PKEY_free(pkeyA);
     // Free the params object that held the P-384 curve definition
     EVP_PKEY_free(params);
     
@@ -295,10 +293,15 @@ cleanup:
 int main(void) {
     OQS_init();
 
-    run_kem(mlKem768);
-    run_kem(hqc192);
-    run_kem(mceliece460896f);
-    run_kem(bikel3);
+    //run_kem(mlKem768);
+    //run_kem(hqc192);
+    //run_kem(mceliece460896f);
+    //run_kem(bikel3);
+
+
+    //runECDH();
+    runRSA();
+
 
     OQS_destroy();
     return 0;
